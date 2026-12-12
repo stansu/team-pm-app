@@ -1024,6 +1024,10 @@ html[data-theme="dark"] .link-icon-btn[style] {
       <option value="priority">🎨 分色：依優先級</option>
       <option value="schedule">🎨 分色：依進度偏差</option>
     </select>
+    <select id="taskSortSelect" title="任務排序方式（甘特圖、看板、清單共用）">
+      <option value="start">⇅ 排序：開始時間</option>
+      <option value="title">⇅ 排序：任務名稱</option>
+    </select>
     <button id="btnColorConfig" title="自訂各種底色配色方案">調色盤</button>
     <button class="identity-btn" id="btnIdentity" title="點擊切換身分或登入">
       <span id="identityName">尚未選擇身分</span>
@@ -1830,6 +1834,21 @@ function compareTasksByStart(a, b) {
   if (ea !== eb) return ea < eb ? -1 : 1;
   return String(a.title || "").localeCompare(String(b.title || ""), "zh-Hant");
 }
+let taskSortMode = (() => {
+  try { return localStorage.getItem("pm_task_sort") === "title" ? "title" : "start"; } catch (e) { return "start"; }
+})();
+function compareTasksByTitle(a, b) {
+  // zh-Hant 預設是筆畫序；台灣團隊較熟悉ㄅㄆㄇ（注音）序，支援時優先採用
+  var collator;
+  try { collator = new Intl.Collator("zh-Hant-u-co-zhuyin", { numeric: true, sensitivity: "base" }); }
+  catch (e) { collator = new Intl.Collator("zh-Hant", { numeric: true, sensitivity: "base" }); }
+  var c = collator.compare(String(a.title || ""), String(b.title || ""));
+  if (c !== 0) return c;
+  return compareTasksByStart(a, b);
+}
+function compareTasks(a, b) {
+  return taskSortMode === "title" ? compareTasksByTitle(a, b) : compareTasksByStart(a, b);
+}
 function hexToHsl(hex) {
   const clean = String(hex || "").replace("#", "");
   if (clean.length !== 6) return [220, 0.78, 0.52];
@@ -1886,7 +1905,7 @@ function getRootTasksSorted(allTasks) {
   const idSet = new Set(allTasks.map(t => t.id));
   return allTasks
     .filter(t => !t.parentId || !idSet.has(t.parentId) || t.parentId === t.id)
-    .sort(compareTasksByStart);
+    .sort(compareTasks);
 }
 function getTaskLineage(task, allTasks) {
   const byId = new Map(allTasks.map(t => [t.id, t]));
@@ -1900,7 +1919,7 @@ function getTaskLineage(task, allTasks) {
   }
   let sibIndex = 0;
   if (depth > 0 && task.parentId) {
-    const sibs = allTasks.filter(x => x.parentId === task.parentId).sort(compareTasksByStart);
+    const sibs = allTasks.filter(x => x.parentId === task.parentId).sort(compareTasks);
     const idx = sibs.findIndex(x => x.id === task.id);
     if (idx >= 0) sibIndex = idx;
   }
@@ -2049,8 +2068,8 @@ function buildTaskTreeRows(allTasks, filteredTasks, respectCollapse = true) {
     if (pid) childrenMap.get(pid).push(t);
     else roots.push(t);
   });
-  roots.sort(compareTasksByStart);
-  childrenMap.forEach(kids => kids.sort(compareTasksByStart));
+  roots.sort(compareTasks);
+  childrenMap.forEach(kids => kids.sort(compareTasks));
 
   const statsMap = new Map();
   function calcStats(tid, visited = new Set()) {
@@ -2121,7 +2140,7 @@ function buildTaskTreeRows(allTasks, filteredTasks, respectCollapse = true) {
     }
   }
   roots.forEach(r => walk(r, 0));
-  [...allTasks].sort(compareTasksByStart).forEach(t => { if (includeIds.has(t.id) && !emitted.has(t.id) && !hiddenByCollapse.has(t.id)) walk(t, 0); });
+  [...allTasks].sort(compareTasks).forEach(t => { if (includeIds.has(t.id) && !emitted.has(t.id) && !hiddenByCollapse.has(t.id)) walk(t, 0); });
   return { rows, byId, childrenMap, statsMap };
 }
 window.toggleSubtasks = function(tid, ev) {
@@ -4013,7 +4032,7 @@ function renderKanban() {
   const tree = buildTaskTreeRows(allTasks, tasks, false);
   const cols = ["todo", "doing", "review", "done"];
   const html = cols.map(st => {
-    const list = tasks.filter(t => t.status === st).sort(compareTasksByStart);
+    const list = tasks.filter(t => t.status === st).sort(compareTasks);
     const cards = list.map(t => {
       const linksHtml = renderLinkChipsHtml(t.fileLink);
       const dateText = t.isMilestone ? `◆ ${fmtDisplayDT(t.start, true)}` : `${fmtDisplayDT(t.start, true)} ~ ${fmtDisplayDT(t.end, true)}`;
@@ -5616,6 +5635,13 @@ document.getElementById("colorModeSelect").addEventListener("change", e => {
   saveColorPrefs();
   render();
   showToast(`已切換底色顯示模式：${COLOR_MODE_LABEL[colorMode]}`);
+});
+document.getElementById("taskSortSelect").value = taskSortMode;
+document.getElementById("taskSortSelect").addEventListener("change", e => {
+  taskSortMode = e.target.value === "title" ? "title" : "start";
+  try { localStorage.setItem("pm_task_sort", taskSortMode); } catch (err) {}
+  render();
+  showToast(taskSortMode === "title" ? "已改為依任務名稱排序" : "已改回依開始時間排序");
 });
 document.getElementById("btnColorConfig").addEventListener("click", openColorModal);
 document.getElementById("cfgColorMode").addEventListener("change", e => {
